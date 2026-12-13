@@ -60,6 +60,7 @@ input[type=range]{flex:2;padding:0;height:36px}
 <div class="felt"><div class="grid" id="seats"></div>
 <div class="mid"><div id="pot"></div><div id="board"></div><div id="msg"></div></div></div>
 <div id="act"></div>
+<p class="mu" id="er"></p>
 </div>
 </main>
 <script type="module">
@@ -73,6 +74,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 const R="23456789TJQKA",SU="♠♥♦♣",HN=["Өндөр хөзөр","Хос","Хоёр хос","Гурвалсан","Дараалал","Флэш","Фулл хаус","Каре","Стрейт флэш"];
 const enc=c=>(c[0]-2)*4+c[1],dec=n=>[(n>>2)+2,n&3];
 let me,RID=null,S=null,hole=[],G=null,pend=null,unsub=[],ru=null,hb=null;
+const fail=e=>{const x=$("er");if(x)x.textContent="Алдаа: "+(e.code||e.message)};
 function ls(k,v){try{if(v===undefined)return localStorage.getItem(k)||"";localStorage.setItem(k,v)}catch(e){return""}}
 function show(id){["home","rm"].forEach(x=>$(x).classList.toggle("hide",x!==id))}
 onAuthStateChanged(auth,u=>{if(u){me=u.uid;home()}else signInAnonymously(auth).catch(e=>{$("home").classList.remove("hide");$("hm").textContent="Нэвтрэх алдаа: "+e.code})});
@@ -83,16 +85,16 @@ const rs=qs.docs.map(d=>({id:d.id,...d.data()})).filter(r=>r.ts>Date.now()-18000
 $("rl").innerHTML=rs.length?rs.map(r=>`<button class="b rm cd" data-id="${esc(r.id)}">${esc(r.name)} <span class="mu">· ${r.sb}/${r.sb*2} · ${r.seats.length}/6</span></button>`).join(""):'<div class="mu">Одоогоор өрөө алга. Шинээр үүсгээрэй.</div>';
 document.querySelectorAll(".rm").forEach(b=>b.onclick=()=>join(b.dataset.id))},e=>{$("hm").textContent="Өрөө унших алдаа: "+e.code})}
 function myName(){let n=$("nm").value.trim()||"Тоглогч"+(Math.random()*90+10|0);ls("pk_n",n);return n}
-function enter(id){RID=id;S=null;hole=[];if(ru){ru();ru=null}show("rm");ui.k="";
-unsub.push(onSnapshot(doc(db,"rooms",id),s=>{if(!s.exists()){if(S)leave();return}S=s.data();draw()}));
-unsub.push(onSnapshot(doc(db,"rooms",id,"hands",me),s=>{hole=s.exists()?s.data().c:[];draw()}))}
-function join(id){const n=myName();enter(id);addDoc(collection(db,"rooms",id,"actions"),{uid:me,t:"join",n})}
+function enter(id){RID=id;S=null;hole=[];if(ru){ru();ru=null}show("rm");ui.k="";$("er").textContent="";
+unsub.push(onSnapshot(doc(db,"rooms",id),s=>{if(!s.exists()){if(S)leave();return}S=s.data();draw()},fail));
+unsub.push(onSnapshot(doc(db,"rooms",id,"hands",me),s=>{hole=s.exists()?s.data().c:[];draw()},fail))}
+function join(id){const n=myName();enter(id);addDoc(collection(db,"rooms",id,"actions"),{uid:me,t:"join",n}).catch(fail)}
 async function create(){const n=myName(),id=Math.random().toString(36).slice(2,7),sb=+$("sb").value;
 G={name:n+" өрөө",sb,bb:sb*2,status:"lobby",v:0,d:0,cur:-1,stage:0,board:[],bet:0,minR:0,over:true,msg:"",p:[{uid:me,n,chips:sb*100}]};
 enter(id);
-unsub.push(onSnapshot(collection(db,"rooms",id,"actions"),qs=>qs.docChanges().forEach(ch=>{if(ch.type!="added")return;const a=ch.doc.data();deleteDoc(ch.doc.ref);recv(a)})));
-hb=setInterval(()=>{if(G&&G.status=="lobby")updateDoc(doc(db,"rooms",id),{ts:Date.now()})},60000);
-await pub()}
+try{await pub()}catch(e){fail(e);return}
+unsub.push(onSnapshot(collection(db,"rooms",id,"actions"),qs=>qs.docChanges().forEach(ch=>{if(ch.type!="added")return;const a=ch.doc.data();deleteDoc(ch.doc.ref);recv(a)}),fail));
+hb=setInterval(()=>{if(G&&G.status=="lobby")updateDoc(doc(db,"rooms",id),{ts:Date.now()})},60000)}
 $("mk").onclick=create;
 function leave(){unsub.forEach(u=>u());unsub=[];clearInterval(hb);
 if(G&&RID)updateDoc(doc(db,"rooms",RID),{status:"done",over:true,msg:"Өрөөний эзэн гарлаа",ts:0}).catch(()=>{});
@@ -102,7 +104,7 @@ function pub(){const g=G;g.v++;return setDoc(doc(db,"rooms",RID),{host:me,name:g
 function recv(a){const g=G;if(!g)return;
 if(a.t=="join"){if(g.status=="lobby"&&g.p.length<6&&!g.p.some(p=>p.uid==a.uid)){g.p.push({uid:a.uid,n:String(a.n||"Тоглогч").slice(0,12),chips:g.sb*100});pub()}return}
 if(pend&&g.p[pend.seat].uid==a.uid&&a.v==pend.v&&["f","c","r"].includes(a.t))pend.res({t:a.t,to:+a.to||0})}
-function act(a){if(S.host==me)recv({...a,uid:me,v:S.v});else addDoc(collection(db,"rooms",RID,"actions"),{...a,uid:me,v:S.v})}
+function act(a){if(S.host==me)recv({...a,uid:me,v:S.v});else addDoc(collection(db,"rooms",RID,"actions"),{...a,uid:me,v:S.v}).catch(fail)}
 function deck(){const d=[];for(let r=2;r<15;r++)for(let s=0;s<4;s++)d.push([r,s]);for(let i=d.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[d[i],d[j]]=[d[j],d[i]]}return d}
 function sc5(c){const rs=c.map(x=>x[0]).sort((a,b)=>b-a),fl=c.every(x=>x[1]===c[0][1]);
 let st=0;if(new Set(rs).size===5){if(rs[0]-rs[4]===4)st=rs[0];else if(rs[0]===14&&rs[1]===5)st=5}
@@ -183,4 +185,4 @@ $("f").onclick=()=>fin({t:"f"});$("c").onclick=()=>fin({t:"c"});
 if(can){const s=$("s"),r=$("r"),val=()=>{let v=+s.value;if(mx-v<S.sb)v=mx;return v},up=()=>{const v=val();r.textContent=v==mx?"All-in":"Raise "+v};up();s.oninput=up;r.onclick=()=>fin({t:"r",to:val()})}}
 </script>
 </body>
-  </html>
+</html>
